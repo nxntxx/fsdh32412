@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>QR-коди · Дія</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; font-family: -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+    min-height: 100vh; background: linear-gradient(180deg, #7AC7C0 0%, #B8D7EA 55%, #C5B6E0 100%);
+    padding: 0 16px 132px;
+  }
+  header { display: flex; align-items: center; gap: 12px; padding: 22px 0 10px; }
+  header h1 { font-size: 24px; font-weight: 600; margin: 0; flex: 1; color: #111; }
+  .back { width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,.6);
+    display: flex; align-items: center; justify-content: center; text-decoration: none;
+    color: #111; font-size: 24px; line-height: 1; padding-bottom: 3px; flex: 0 0 auto; }
+  .add { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+    border: 0; background: #111; color: #fff; font-size: 16px; font-weight: 600;
+    padding: 15px; border-radius: 16px; margin: 6px 0 16px; cursor: pointer; }
+  .add:active { transform: scale(.99); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .card { position: relative; border: 0; padding: 10px; aspect-ratio: 1; border-radius: 22px;
+    background: rgba(255,255,255,.72); backdrop-filter: blur(4px); cursor: pointer;
+    display: flex; align-items: center; justify-content: center; transition: transform .15s, box-shadow .15s; }
+  .card:active { transform: scale(.96); }
+  .card img { width: 100%; height: 100%; object-fit: contain; border-radius: 12px; }
+  .card.active { box-shadow: 0 0 0 3px #2e7d32; }
+  .card .check { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 50%;
+    background: #2e7d32; color: #fff; font-size: 14px; display: none; align-items: center; justify-content: center; }
+  .card.active .check { display: flex; }
+  .card .del { position: absolute; top: 6px; left: 6px; width: 26px; height: 26px; border-radius: 50%;
+    background: rgba(0,0,0,.55); color: #fff; border: 0; font-size: 15px; line-height: 1;
+    display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .empty { grid-column: 1 / -1; color: #333; opacity: .85; font-size: 14px; line-height: 1.5; margin: 4px 0; }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: rgba(0,0,0,.82); backdrop-filter: blur(8px); display: flex; align-items: center; gap: 12px; }
+  .current { width: 52px; height: 52px; border-radius: 12px; background: #fff; padding: 4px;
+    display: none; align-items: center; justify-content: center; flex: 0 0 auto; }
+  .current img { width: 100%; height: 100%; object-fit: contain; }
+  footer .label { color: #fff; font-size: 12px; opacity: .8; flex: 1; line-height: 1.3; }
+  footer .reset { color: #9fd0ff; text-decoration: none; font-size: 13px; flex: 0 0 auto; }
+  footer .go { background: #fff; color: #111; text-decoration: none; font-weight: 600;
+    padding: 12px 16px; border-radius: 14px; font-size: 14px; flex: 0 0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="./documents.html">‹</a>
+  <h1>QR-коди</h1>
+</header>
+<button class="add" id="add">＋ Додати код з пристрою</button>
+<input type="file" id="file" accept="image/*" multiple hidden>
+<main id="grid"></main>
+<footer>
+  <div class="current"><img id="cur" alt="Поточний код"></div>
+  <div class="label">Вибраний код показується на звороті документа</div>
+  <a class="reset" href="#" id="reset" hidden>Скинути</a>
+  <a class="go" href="./documents.html">До документа</a>
+</footer>
+<script>
+  const BASE = "/fsdh32412/qr/";
+  const KEY = "dia_qr";
+  const USER_KEY = "dia_qr_user";
+  const grid = document.getElementById("grid");
+  const cur = document.getElementById("cur");
+  const curBox = document.querySelector(".current");
+  const reset = document.getElementById("reset");
+
+  const selected = () => localStorage.getItem(KEY) || "";
+  const userCodes = () => { try { return JSON.parse(localStorage.getItem(USER_KEY)) || []; } catch (e) { return []; } };
+  const saveUser = (list) => { try { localStorage.setItem(USER_KEY, JSON.stringify(list)); return true; } catch (e) { return false; } };
+
+  const shrink = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => {
+        const max = 720;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
+        const canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/png"));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  const makeCard = (src, { deletable, onDelete } = {}) => {
+    const card = document.createElement("button");
+    card.className = "card" + (src === selected() ? " active" : "");
+    const img = document.createElement("img");
+    img.src = src; img.alt = "QR"; img.loading = "lazy";
+    const check = document.createElement("span");
+    check.className = "check"; check.textContent = "✓";
+    card.append(img, check);
+    card.addEventListener("click", () => { localStorage.setItem(KEY, src); render(bundled); });
+    if (deletable) {
+      const del = document.createElement("button");
+      del.className = "del"; del.textContent = "×"; del.type = "button";
+      del.addEventListener("click", (e) => { e.stopPropagation(); onDelete(); });
+      card.append(del);
+    }
+    grid.append(card);
+  };
+
+  let bundled = [];
+
+  const render = (bundledFiles) => {
+    bundled = bundledFiles || bundled;
+    grid.innerHTML = "";
+    const users = userCodes();
+    const hasAny = users.length || bundled.length;
+    if (!hasAny) {
+      grid.innerHTML = '<p class="empty">Кодів немає. Натисни «Додати код з пристрою» — обери зображення QR, і воно одразу з’явиться тут.</p>';
+    }
+    users.forEach((u, i) => makeCard(u.s, {
+      deletable: true,
+      onDelete: () => {
+        const list = userCodes(); list.splice(i, 1); saveUser(list);
+        if (selected() === u.s) localStorage.removeItem(KEY);
+        render();
+      }
+    }));
+    bundled.forEach((f) => makeCard(BASE + encodeURIComponent(f)));
+    const sel = selected();
+    if (sel) { cur.src = sel; curBox.style.display = "flex"; reset.hidden = false; }
+    else { curBox.style.display = "none"; reset.hidden = true; }
+  };
+
+  document.getElementById("add").addEventListener("click", () => document.getElementById("file").click());
+  document.getElementById("file").addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+    const list = userCodes();
+    for (const f of files) {
+      try {
+        const dataUrl = await shrink(f);
+        list.push({ n: f.name, s: dataUrl });
+      } catch (err) { alert("Не вдалось обробити: " + f.name); }
+    }
+    if (!saveUser(list)) { alert("Сховище переповнене — видали зайві коди."); return; }
+    localStorage.setItem(KEY, list[list.length - 1].s);
+    render();
+  });
+
+  reset.addEventListener("click", (e) => { e.preventDefault(); localStorage.removeItem(KEY); render(); });
+
+  fetch(BASE + "list.json?t=" + Date.now())
+    .then((r) => r.json())
+    .then((files) => render(files))
+    .catch(() => render([]));
+</script>
+</body>
+</html>
